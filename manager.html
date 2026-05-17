@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Manager Panel (Admin CRUD)</title>
+  <style>
+    :root{--blue:#0b4db8;--bg:#f5f8ff;--card:#fff;--text:#0f172a;--muted:#64748b;--line:#e5e7eb}
+    *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;color:var(--text);background:var(--bg)}
+    .wrap{max-width:1150px;margin:28px auto;padding:0 16px}
+    .top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+    h1{margin:0;font-size:22px} .sub{color:var(--muted);margin-top:6px;font-size:13px}
+    .badge{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);padding:8px 12px;border-radius:999px;background:var(--card)}
+    .dot{width:10px;height:10px;border-radius:50%}
+    .tabs{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+    .tab{border:1px solid var(--line);background:var(--card);padding:10px 14px;border-radius:999px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
+    .tab.active{border-color:#c7d2fe;color:var(--blue);box-shadow:0 8px 22px rgba(2,6,23,.06)}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 12px 26px rgba(2,6,23,.05)}
+    .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+    label{display:block;font-size:12px;color:var(--muted);margin:2px 0 6px}
+    input,select{width:100%;padding:10px 10px;border:1px solid var(--line);border-radius:10px}
+    .row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+    .btn{border:0;background:var(--blue);color:#fff;padding:10px 14px;border-radius:10px;font-weight:900;cursor:pointer}
+    .btn.secondary{background:#eef2ff;color:var(--blue);border:1px solid #c7d2fe}
+    .btn.danger{background:#ef4444}
+    table{width:100%;border-collapse:collapse;margin-top:12px}
+    th,td{border-top:1px solid var(--line);padding:10px;text-align:left;font-size:14px;vertical-align:middle}
+    th{color:var(--muted);font-size:12px}
+    td input, td select{padding:8px;border-radius:8px}
+    .hint{color:var(--muted);font-size:12px;margin-top:8px}
+    .msg{margin-top:10px;color:var(--muted);font-size:12px;white-space:pre-wrap}
+    @media (max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
+    @media (max-width:520px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Manager Panel (Admin CRUD)</h1>
+      <div class="sub">Insert / Update / Delete — BRANCH, VEHICLE, CUSTOMER, RESERVATION, RENTAL_CONTRACT, PAYMENT, MAINTENANCE</div>
+    </div>
+    <div class="badge"><span class="dot" id="apiDot"></span><span id="apiText">API: checking...</span></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="branches">BRANCH</button>
+    <button class="tab" data-tab="vehicles">VEHICLE</button>
+    <button class="tab" data-tab="customers">CUSTOMER</button>
+    <button class="tab" data-tab="reservations">RESERVATION</button>
+    <button class="tab" data-tab="contracts">RENTAL_CONTRACT</button>
+    <button class="tab" data-tab="payments">PAYMENT</button>
+    <button class="tab" data-tab="maintenance">MAINTENANCE</button>
+  </div>
+
+  <div class="card" id="panel"></div>
+  <div class="msg" id="msg"></div>
+  <div class="hint">Tip: Keep <b>node server.js</b> running in a separate Terminal window.</div>
+</div>
+
+<script>
+const API_BASE = "http://localhost:5050/api";
+const $ = (q)=>document.querySelector(q);
+
+async function api(path, options={}){
+  const r = await fetch(API_BASE + path, { headers:{ "Content-Type":"application/json" }, ...options });
+  if(!r.ok) throw new Error(await r.text());
+  const ct = r.headers.get("content-type") || "";
+  return ct.includes("application/json") ? r.json() : r.text();
+}
+
+async function checkApi(){
+  try{
+    await api("/health");
+    $("#apiDot").style.background = "#16a34a";
+    $("#apiText").textContent = "API: online";
+  }catch(e){
+    $("#apiDot").style.background = "#ef4444";
+    $("#apiText").textContent = "API: offline";
+  }
+}
+
+function msg(t){ $("#msg").textContent = t || ""; }
+
+function setActiveTab(tab){
+  document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active", b.dataset.tab===tab));
+  render(tab);
+}
+
+document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click", ()=>setActiveTab(b.dataset.tab)));
+
+function field(label, id, type="text", placeholder=""){
+  return `<div><label for="${id}">${label}</label><input id="${id}" type="${type}" placeholder="${placeholder}"></div>`;
+}
+function sfield(label, id, options){
+  return `<div><label for="${id}">${label}</label><select id="${id}">${options.map(o=>`<option value="${o.value}">${o.label}</option>`).join("")}</select></div>`;
+}
+
+function crudTemplate(title, formHtml, theadHtml){
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div>
+        <div style="font-weight:950;font-size:16px">${title}</div>
+        <div class="hint">Insert / Update / Delete</div>
+      </div>
+      <button class="btn secondary" id="reloadBtn">Reload</button>
+    </div>
+
+    <div class="grid" style="margin-top:14px">${formHtml}</div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="insertBtn">Insert</button></div>
+
+    <table>
+      <thead><tr>${theadHtml}<th>Actions</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  `;
+}
+
+function wireRowButtons(base, buildBody, reloadFn){
+  document.querySelectorAll(".up").forEach(btn=>{
+    btn.onclick = async ()=>{
+      const tr = btn.closest("tr");
+      const id = tr.dataset.id;
+      try{
+        await api(base + "/" + id, {method:"PUT", body: JSON.stringify(buildBody(tr))});
+        msg("Updated.");
+      }catch(e){ msg("Update failed: " + e.message); }
+    };
+  });
+  document.querySelectorAll(".del").forEach(btn=>{
+    btn.onclick = async ()=>{
+      const tr = btn.closest("tr");
+      const id = tr.dataset.id;
+      try{
+        await api(base + "/" + id, {method:"DELETE"});
+        msg("Deleted.");
+        await reloadFn();
+      }catch(e){ msg("Delete failed: " + e.message); }
+    };
+  });
+}
+
+async function loadBranches(){
+  const tbody = $("#tbody");
+  try{
+    const list = await api("/branches");
+    tbody.innerHTML = list.map(b=>`
+      <tr data-id="${b.branchId}">
+        <td>${b.branchId}</td>
+        <td><input class="bn" value="${b.branchName ?? ""}"></td>
+        <td><input class="ct" value="${b.city ?? ""}"></td>
+        <td style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary up">Update</button>
+          <button class="btn danger del">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+    wireRowButtons("/branches", (tr)=>({branchName: tr.querySelector(".bn").value.trim(), city: tr.querySelector(".ct").value.trim()}), loadBranches);
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="4">Load failed: ${e.message}</td></tr>`;
+  }
+}
+
+async function loadVehicles(){
+  const tbody = $("#tbody");
+  try{
+    const list = await api("/vehicles");
+    tbody.innerHTML = list.map(v=>`
+      <tr data-id="${v.vehicleId}">
+        <td>${v.vehicleId}</td>
+        <td><input class="pl" value="${v.plateNumber ?? ""}"></td>
+        <td><input class="ca" value="${v.category ?? ""}"></td>
+        <td>
+          <select class="st">
+            ${["available","rented","maintenance"].map(s=>`<option value="${s}" ${v.status===s?"selected":""}>${s}</option>`).join("")}
+          </select>
+        </td>
+        <td><input class="bid" type="number" value="${v.branchId ?? ""}"></td>
+        <td style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary up">Update</button>
+          <button class="btn danger del">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+    wireRowButtons("/vehicles", (tr)=>({
+      plateNumber: tr.querySelector(".pl").value.trim(),
+      category: tr.querySelector(".ca").value.trim(),
+      status: tr.querySelector(".st").value,
+      branchId: Number(tr.querySelector(".bid").value)
+    }), loadVehicles);
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="6">Load failed: ${e.message}</td></tr>`;
+  }
+}
+
+async function loadCustomers(){
+  const tbody = $("#tbody");
+  try{
+    const list = await api("/customers");
+    tbody.innerHTML = list.map(c=>`
+      <tr data-id="${c.customerId}">
+        <td>${c.customerId}</td>
+        <td><input class="fn" value="${c.fullName ?? ""}"></td>
+        <td><input class="ph" value="${c.phone ?? ""}"></td>
+        <td style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary up">Update</button>
+          <button class="btn danger del">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+    wireRowButtons("/customers", (tr)=>({fullName: tr.querySelector(".fn").value.trim(), phone: tr.querySelector(".ph").value.trim()}), loadCustomers);
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="4">Load failed: ${e.message}</td></tr>`;
+  }
+}
+
+async function loadReservations(){
+  const tbody = $("#tbody");
+  try{
+    const list = await api("/reservations");
+    tbody.innerHTML = list.map(r=>`
+      <tr data-id="${r.reservationId}">
+        <td>${r.reservationId}</td>
+        <td><input class="sd" value="${r.startDate ?? ""}"></td>
+        <td><input class="ed" value="${r.endDate ?? ""}"></td>
+        <td><input class="cid" type="number" value="${r.customerId ?? ""}"></td>
+        <td><input class="vid" type="number" value="${r.vehicleId ?? ""}"></td>
+        <td style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary up">Update</button>
+          <button class="btn danger del">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+    wireRowButtons("/reservations", (tr)=>({
+      startDate: tr.querySelector(".sd").value.trim(),
+      endDate: tr.querySelector(".ed").value.trim(),
+      customerId: Number(tr.querySelector(".cid").value),
+      vehicleId: Number(tr.querySelector(".vid").value)
+    }), loadReservations);
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="6">Load failed: ${e.message}</td></tr>`;
+  }
+}
+
+async function loadContracts(){
+  const tbody = $("#tbody");
+  try{
+    const list = await api("/contracts");
+    tbody.innerHTML = list.map(c=>`
+      <tr data-id="${c.contractId}">
+        <td>${c.contractId}</td>
+        <td><input class="cd" value="${c.contractDate ?? ""}"></td>
+        <td><input class="ta" type="number" value="${c.totalAmount ?? 0}"></td>
+        <td><input class="cid" type="number" value="${c.customerId ?? ""}"></td>
+        <td><input class="vid" type="number" value="${c.vehicleId ?? ""}"></td>
+        <td style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary up">Update</button>
+          <button class="btn danger del">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+    wireRowButtons("/contracts", (tr)=>({
+      contractDate: tr.querySelector(".cd").value.trim(),
+      totalAmount: Number(tr.querySelector(".ta").value),
+      customerId: Number(tr.querySelector(".cid").value),
+      vehicleId: Number(tr.querySelector(".vid").value)
+    }), loadContracts);
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="6">Load failed: ${e.message}</td></tr>`;
+  }
+}
+
+async function loadPayments(){
+  const tbody = $("#tbody");
+  try{
+    const list = await api("/payments");
+    tbody.innerHTML = list.map(p=>`
+      <tr data-id="${p.paymentId}">
+        <td>${p.paymentId}</td>
+        <td><input class="am" type="number" value="${p.amount ?? 0}"></td>
+        <td><input class="pd" value="${p.paymentDate ?? ""}"></td>
+        <td><input class="cid" type="number" value="${p.contractId ?? ""}"></td>
+        <td style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary up">Update</button>
+          <button class="btn danger del">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+    wireRowButtons("/payments", (tr)=>({
+      amount: Number(tr.querySelector(".am").value),
+      paymentDate: tr.querySelector(".pd").value.trim(),
+      contractId: Number(tr.querySelector(".cid").value)
+    }), loadPayments);
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="5">Load failed: ${e.message}</td></tr>`;
+  }
+}
+
+async function loadMaintenance(){
+  const tbody = $("#tbody");
+  try{
+    const list = await api("/maintenance");
+    tbody.innerHTML = list.map(m=>`
+      <tr data-id="${m.maintenanceId}">
+        <td>${m.maintenanceId}</td>
+        <td><input class="md" value="${m.maintenanceDate ?? ""}"></td>
+        <td><input class="co" type="number" value="${m.cost ?? 0}"></td>
+        <td><input class="vid" type="number" value="${m.vehicleId ?? ""}"></td>
+        <td style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary up">Update</button>
+          <button class="btn danger del">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+    wireRowButtons("/maintenance", (tr)=>({
+      maintenanceDate: tr.querySelector(".md").value.trim(),
+      cost: Number(tr.querySelector(".co").value),
+      vehicleId: Number(tr.querySelector(".vid").value)
+    }), loadMaintenance);
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="5">Load failed: ${e.message}</td></tr>`;
+  }
+}
+
+async function render(tab){
+  msg("");
+  const panel = $("#panel");
+
+  if(tab==="branches"){
+    panel.innerHTML = crudTemplate(
+      "BRANCH",
+      field("BranchName","branchName","text","Ankara Branch") + field("City","city","text","Ankara"),
+      "<th>ID</th><th>BranchName</th><th>City</th>"
+    );
+    $("#reloadBtn").onclick = loadBranches;
+    $("#insertBtn").onclick = async ()=>{
+      try{
+        await api("/branches", {method:"POST", body: JSON.stringify({branchName: $("#branchName").value.trim(), city: $("#city").value.trim()})});
+        msg("Inserted branch.");
+        await loadBranches();
+      }catch(e){ msg("Insert failed: " + e.message); }
+    };
+    await loadBranches();
+    return;
+  }
+
+  if(tab==="vehicles"){
+    panel.innerHTML = crudTemplate(
+      "VEHICLE",
+      field("PlateNumber","plateNumber","text","06ABC123") +
+      field("Category","category","text","sedan") +
+      sfield("Status","status",[{value:"available",label:"available"},{value:"rented",label:"rented"},{value:"maintenance",label:"maintenance"}]) +
+      field("BranchID","branchId","number","1"),
+      "<th>ID</th><th>Plate</th><th>Category</th><th>Status</th><th>BranchID</th>"
+    );
+    $("#reloadBtn").onclick = loadVehicles;
+    $("#insertBtn").onclick = async ()=>{
+      try{
+        await api("/vehicles", {method:"POST", body: JSON.stringify({
+          plateNumber: $("#plateNumber").value.trim(),
+          category: $("#category").value.trim(),
+          status: $("#status").value,
+          branchId: Number($("#branchId").value)
+        })});
+        msg("Inserted vehicle.");
+        await loadVehicles();
+      }catch(e){ msg("Insert failed: " + e.message); }
+    };
+    await loadVehicles();
+    return;
+  }
+
+  if(tab==="customers"){
+    panel.innerHTML = crudTemplate(
+      "CUSTOMER",
+      field("FullName","fullName","text","Emrah Ustundag") + field("Phone","phone","text","0555..."),
+      "<th>ID</th><th>FullName</th><th>Phone</th>"
+    );
+    $("#reloadBtn").onclick = loadCustomers;
+    $("#insertBtn").onclick = async ()=>{
+      try{
+        await api("/customers", {method:"POST", body: JSON.stringify({fullName: $("#fullName").value.trim(), phone: $("#phone").value.trim()})});
+        msg("Inserted customer.");
+        await loadCustomers();
+      }catch(e){ msg("Insert failed: " + e.message); }
+    };
+    await loadCustomers();
+    return;
+  }
+
+  if(tab==="reservations"){
+    panel.innerHTML = crudTemplate(
+      "RESERVATION",
+      field("StartDate (YYYY-MM-DD)","startDate","text","2025-12-25") +
+      field("EndDate (YYYY-MM-DD)","endDate","text","2025-12-27") +
+      field("CustomerID","customerId","number","1") +
+      field("VehicleID","vehicleId","number","1"),
+      "<th>ID</th><th>StartDate</th><th>EndDate</th><th>CustomerID</th><th>VehicleID</th>"
+    );
+    $("#reloadBtn").onclick = loadReservations;
+    $("#insertBtn").onclick = async ()=>{
+      try{
+        await api("/reservations", {method:"POST", body: JSON.stringify({
+          startDate: $("#startDate").value.trim(),
+          endDate: $("#endDate").value.trim(),
+          customerId: Number($("#customerId").value),
+          vehicleId: Number($("#vehicleId").value)
+        })});
+        msg("Inserted reservation.");
+        await loadReservations();
+      }catch(e){ msg("Insert failed: " + e.message); }
+    };
+    await loadReservations();
+    return;
+  }
+
+  if(tab==="contracts"){
+    panel.innerHTML = crudTemplate(
+      "RENTAL_CONTRACT",
+      field("ContractDate (YYYY-MM-DD)","contractDate","text","2025-12-23") +
+      field("TotalAmount","totalAmount","number","900") +
+      field("CustomerID","customerId","number","1") +
+      field("VehicleID","vehicleId","number","1"),
+      "<th>ID</th><th>ContractDate</th><th>TotalAmount</th><th>CustomerID</th><th>VehicleID</th>"
+    );
+    $("#reloadBtn").onclick = loadContracts;
+    $("#insertBtn").onclick = async ()=>{
+      try{
+        await api("/contracts", {method:"POST", body: JSON.stringify({
+          contractDate: $("#contractDate").value.trim(),
+          totalAmount: Number($("#totalAmount").value),
+          customerId: Number($("#customerId").value),
+          vehicleId: Number($("#vehicleId").value)
+        })});
+        msg("Inserted contract.");
+        await loadContracts();
+      }catch(e){ msg("Insert failed: " + e.message); }
+    };
+    await loadContracts();
+    return;
+  }
+
+  if(tab==="payments"){
+    panel.innerHTML = crudTemplate(
+      "PAYMENT",
+      field("Amount","amount","number","1200") +
+      field("PaymentDate (YYYY-MM-DD)","paymentDate","text","2025-12-23") +
+      field("ContractID","contractId","number","1") +
+      `<div></div>`,
+      "<th>ID</th><th>Amount</th><th>PaymentDate</th><th>ContractID</th>"
+    );
+    $("#reloadBtn").onclick = loadPayments;
+    $("#insertBtn").onclick = async ()=>{
+      try{
+        await api("/payments", {method:"POST", body: JSON.stringify({
+          amount: Number($("#amount").value),
+          paymentDate: $("#paymentDate").value.trim(),
+          contractId: Number($("#contractId").value)
+        })});
+        msg("Inserted payment.");
+        await loadPayments();
+      }catch(e){ msg("Insert failed: " + e.message); }
+    };
+    await loadPayments();
+    return;
+  }
+
+  if(tab==="maintenance"){
+    panel.innerHTML = crudTemplate(
+      "MAINTENANCE",
+      field("MaintenanceDate (YYYY-MM-DD)","maintenanceDate","text","2025-12-10") +
+      field("Cost","cost","number","300") +
+      field("VehicleID","vehicleId","number","1") +
+      `<div></div>`,
+      "<th>ID</th><th>MaintenanceDate</th><th>Cost</th><th>VehicleID</th>"
+    );
+    $("#reloadBtn").onclick = loadMaintenance;
+    $("#insertBtn").onclick = async ()=>{
+      try{
+        await api("/maintenance", {method:"POST", body: JSON.stringify({
+          maintenanceDate: $("#maintenanceDate").value.trim(),
+          cost: Number($("#cost").value),
+          vehicleId: Number($("#vehicleId").value)
+        })});
+        msg("Inserted maintenance.");
+        await loadMaintenance();
+      }catch(e){ msg("Insert failed: " + e.message); }
+    };
+    await loadMaintenance();
+    return;
+  }
+}
+
+(async function init(){
+  await checkApi();
+  setActiveTab("branches");
+})();
+</script>
+</body>
+</html>
